@@ -1,82 +1,162 @@
-# app-changer
+App-Changer Service
+App-Changer — это высокопроизводительный микросервис обработки финансовых транзакций, написанный на Quarkus (Java 21). Сервис предназначен для приема событий из Kafka/REST, маршрутизации их в целевые базы данных через динамический диспетчер (app-dispatcher) и формирования ответов.
+Собран как GraalVM Native Image для обеспечения минимального времени запуска и низкого потребления памяти.
+## Архитектура и потоки данных
+Сервис работает по асинхронной модели с тремя независимыми контурами обработки:
+1. Ingestion Stream (Прием данных)
+   Динамически управляемый поток чтения входящих сообщений.
 
-This project uses Quarkus, the Supersonic Subatomic Java Framework.
+   Источник: Kafka топики или REST-эндпоинты (настраивается через APP_CHANGER_CONFIG).
+   Логика:
+   Получение сообщения и десериализация JSON.
+   Фиксация события в таблице ACC_APP_CHANGER.APP_CHANGER_TRANS со статусом NEW.
+   Подтверждение получения (commit offset) в Kafka.
+   Особенность: Количество потоков чтения масштабируется автоматически на основе конфигурации в БД.
 
-If you want to learn more about Quarkus, please visit its website: <https://quarkus.io/>.
+2. Processing Stream (Обработка бизнес-логики)
+   Фоновый планировщик (@Scheduled), обрабатывающий накопленные транзакции.
 
-## Running the application in dev mode
+   Алгоритм:
+   Выборка записей со статусом NEW из APP_CHANGER_TRANS.
+   Смена статуса на PROCESSING.
+   Парсинг JSON и отправка списка счетов в App-Dispatcher.
+   Получение JDBC-URL для каждого счета из ответа Dispatcher'а.
+   Динамическое подключение к целевой БД (Oracle/Postgres) и вызов хранимой процедуры sp_process_balance.
+   Сбор результатов и запись ответа в колонку resp_data таблицы транзакций. Статус меняется на DONE или ERROR.
 
-You can run your application in dev mode that enables live coding using:
+3. Egress Stream (Отправка результатов)
+   Поток выгрузки обработанных данных во внешние системы.
 
-```shell script
-./gradlew quarkusDev
+   Логика:
+   Выборка записей со статусом DONE и активным флагом отправки (STATUS_OUT=1).
+   Асинхронная отправка в целевой Kafka-топик или REST-сервис.
+   Фиксация факта отправки (статус SENT) и логирование исходящего сообщения в APP_CHANGER_IO_MSGS.
+
+## Форматы сообщений
+
+### Входящее сообщение (Inbound)
+```json
+{
+  "actualTimestamp": "1701500000000",
+  "systemId": "GRU",
+  "requestId": "req-9f8e7d6c-5b4a",
+  "eventType": "BALANCE", 
+  "entityType": "ACCOUNT",
+  "events": [
+    {
+      "id": "12345",
+      "systemAccount": "4276000000000001",
+      "currency": "RUB",
+      "XALFA": "1500.00",
+      "operation": "CR"
+    }
+  ]
+}
 ```
 
-> **_NOTE:_**  Quarkus now ships with a Dev UI, which is available in dev mode only at <http://localhost:8080/q/dev/>.
+### Исходящее сообщение (Outbound)
 
-## Packaging and running the application
-
-The application can be packaged using:
-
-```shell script
-./gradlew build
+Успешная обработка:
+```json
+{
+"actualTimestamp": "1701500005000",
+"systemId": "SMART",
+"requestId": "req-9f8e7d6c-5b4a",
+"status": "SUCCESS",
+"events": [
+{
+"entityValue": "4276000000000001",
+"entityId": "12345",
+"data": {
+"oldTbal": "1500.00",
+"newTbal": "2000.00",
+"operation": "CR"
+},
+"status": "SUCCESS"
+}
+]
+}
 ```
 
-It produces the `quarkus-run.jar` file in the `build/quarkus-app/` directory.
-Be aware that it’s not an _über-jar_ as the dependencies are copied into the `build/quarkus-app/lib/` directory.
-
-The application is now runnable using `java -jar build/quarkus-app/quarkus-run.jar`.
-
-If you want to build an _über-jar_, execute the following command:
-
-```shell script
-./gradlew build -Dquarkus.package.jar.type=uber-jar
+Ошибка обработки:
+```json
+{
+  "actualTimestamp": "1701500005000",
+  "systemId": "SMART",
+  "requestId": "req-9f8e7d6c-5b4a",
+  "status": "ERROR",
+  "error": {
+    "code": "DB_CONN_FAIL",
+    "message": "Failed to connect to target datasource"
+  }
+}
 ```
 
-The application, packaged as an _über-jar_, is now runnable using `java -jar build/*-runner.jar`.
+## Конфигурация и запуск
 
-## Creating a native executable
+## Технологический стек
 
-You can create a native executable using:
+| Компонент | Технология | Назначение |
+| :--- | :--- | :--- |
+| Runtime | Quarkus 3.x + Java 21 | Основной фреймворк и язык |
+| Native Build | GraalVM Mandrel / UBI9 | Компиляция в нативный бинарник |
+| Database | PostgreSQL 15 + Hibernate Panache | Хранение транзакций и конфигурации |
+| Messaging | Apache Kafka 3.7 | Прием и отправка событий |
+| Security | Jasypt (`PBEWithHMACSHA512AndAES_256`) | Шифрование паролей в конфиге |
+| Build Tool | Gradle 8.5 | Сборка, тесты, управление зависимостями |
+| Observability | Micrometer + Prometheus | Метрики производительности |
+| Testing | JUnit 5 + Testcontainers + Awaitility | Unit и интеграционные тесты |
+| Containerization | Docker Compose v2 | Оркестрация локального окружения |
 
-```shell script
-./gradlew build -Dquarkus.native.enabled=true
+
+### Основные переменные окружения
+
+| Переменная | Описание | Пример |
+| :--- | :--- | :--- |
+| `QUARKUS_DATASOURCE_JDBC_URL` | URL к Postgres для хранения транзакций | `jdbc:postgresql://pom_db:5432/pom_db` |
+| `APP_KAFKA_BOOTSTRAP_SERVERS` | Адрес Kafka брокера | `kafka:9092` |
+| `DISPATCHER_URL` | URL сервиса app-dispatcher | `http://app-dispatcher:8080` |
+| `JASYPT_ENCRYPTOR_PASSWORD` | Мастер-ключ для расшифровки секретов | `my-secret-key` |
+| `APP_BATCH_SIZE` | Размер пакета для обработки | `50` |
+| `APP_PROCESS_INTERVAL` | Интервал опроса новых транзакций | `3s` |
+
+
+## Сборка Native Image
+Для сборки используется Mandrel/GraalVM. Убедитесь, что включены криптографические сервисы для корректной работы Jasypt:
+```bash
+./gradlew build -Dquarkus.package.type=native \
+-Dquarkus.native.additional-build-args='--enable-all-security-services,-H:+AddAllCharsets'
 ```
 
-Or, if you don't have GraalVM installed, you can run the native executable build in a container using:
-
-```shell script
-./gradlew build -Dquarkus.native.enabled=true -Dquarkus.native.container-build=true
+## Сборка через docker
+Требуется env файл формата
+```
+POSTGRES_PASSWORD=postgres
+ORACLE_SYS_PASSWORD=gru_password_sys
+GRU_APP_PASSWORD=gru_password
+DISPATCHER_LOGIN=changer_user
+JASYPT_ENCRYPTOR_PASSWORD=password
+DISPATCHER_URL=http://app-dispatcher:8080
 ```
 
-You can then execute your native executable with: `./build/app-changer-1.0.0-SNAPSHOT-runner`
+```bash
+docker compose up -d app-changer app-dispatcher postgres kafka
+```
 
-If you want to learn more about building native executables, please consult <https://quarkus.io/guides/gradle-tooling>.
+### Пересборка Native Image
+```bash
+docker compose build app-changer
+```
 
-## Related Guides
+## Тестирование
+Проект разделен на два уровня тестов:
 
-- Multitenancy - Messaging Kafka ([guide](https://docs.quarkiverse.io/quarkus-multitenancy/dev/)): Propagates the current tenant through Kafka message headers.
-- REST Jackson ([guide](https://quarkus.io/guides/rest#json-serialisation)): Jackson serialization support for Quarkus REST. This extension is not compatible with the quarkus-resteasy extension, or any of the extensions that depend on it
-- Scheduler ([guide](https://quarkus.io/guides/scheduler)): Schedule recurring tasks and periodic jobs using cron expressions or fixed intervals
-- Hibernate ORM with Panache ([guide](https://quarkus.io/guides/hibernate-orm-panache)): Simplified JPA/Hibernate data access layer with active record and repository patterns
-- Agroal - DB connection pool ([guide](https://quarkus.io/guides/datasource)): JDBC Datasources and connection pooling
-- JDBC Driver - Oracle ([guide](https://quarkus.io/guides/datasource)): Connect to the Oracle database via JDBC
-- JDBC Driver - PostgreSQL ([guide](https://quarkus.io/guides/datasource)): Connect to the PostgreSQL database via JDBC
+Unit Tests: Быстрая проверка бизнес-логики, маппинга DTO и валидации без поднятия БД. Используются моки (@InjectMock).
+```bash
+./gradlew test
+```
 
-## Provided Code
-
-### Hibernate ORM
-
-Create your first JPA entity
-
-[Related guide section...](https://quarkus.io/guides/hibernate-orm)
-
-
-[Related Hibernate with Panache section...](https://quarkus.io/guides/hibernate-orm-panache)
-
-
-### REST
-
-Easily start your REST Web Services
-
-[Related guide section...](https://quarkus.io/guides/getting-started-reactive#reactive-jax-rs-resources)
+Integration Tests: Полноценная проверка с Dev Services (Postgres + in-memory Kafka). Проверяют сохранение транзакций, работу процедур и端到端 пайплайн.
+```bash
+./gradlew integrationTest
+```
