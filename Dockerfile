@@ -13,7 +13,10 @@ USER 1001
 RUN ./gradlew build --no-daemon \
     -Dquarkus.native.enabled=true \
     -Dquarkus.package.jar.enabled=false \
+    -Dquarkus.native.native-image-xmx=7g \
+    -Dquarkus.native.additional-build-args=-J-XX:ActiveProcessorCount=2 \
     -x test -x integrationTest
+
 
 FROM registry.access.redhat.com/ubi10/ubi-minimal:latest
 
