@@ -1,6 +1,11 @@
 pluginManagement {
-    repositories { gradlePluginPortal(); mavenCentral() }
-    plugins { id 'io.quarkus' version '3.15.1' }
+    repositories {
+        mavenCentral()
+        gradlePluginPortal()
+    }
+    plugins {
+        id "${quarkusPluginId}" version "${quarkusPluginVersion}"
+    }
 }
 
 rootProject.name = 'app-changer'
