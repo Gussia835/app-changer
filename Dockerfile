@@ -2,7 +2,7 @@ FROM --platform=$BUILDPLATFORM quay.io/quarkus/ubi10-quarkus-mandrel-builder-ima
 
 USER root
 WORKDIR /project
-COPY .. .
+COPY . .
 
 RUN sed -i 's/\r$//' ./gradlew && chmod +x ./gradlew
 
