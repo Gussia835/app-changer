@@ -1,5 +1,6 @@
 package ru.mealcard.service.processor.impl;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import io.quarkus.logging.Log;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -55,6 +56,9 @@ public class GruMessageProcessor implements MessageProcessor {
     @Inject
     DispatcherDtoFactory dispatcherDtoFactory;
 
+    @Inject
+    MeterRegistry meterRegistry;
+
     @Override
     public String getSystemId() {
         return "GRU";
@@ -81,8 +85,11 @@ public class GruMessageProcessor implements MessageProcessor {
             response = dispatcherClient.getDatasources(requestDTO);
         } catch (Exception e) {
             Log.errorf(e, "Failed to call dispatcher for request %s", incoming.getRequestId());
+            countDispatcherLookup(false);
             return getErrorEvents(incoming.getEvents(), "Dispatcher unavailable: " + e.getMessage());
         }
+
+        countDispatcherLookup(hasRouting(response));
 
         // Проверяем ответ
         if (!STATUS_SUCCESS.equals(response.getStatus())) {
@@ -133,6 +140,22 @@ public class GruMessageProcessor implements MessageProcessor {
                             List.of()
                     ));
         }
+    }
+
+    private boolean hasRouting(DispatcherResponseDTO response) {
+        if (response == null || response.getData() == null || response.getData().getDatasource() == null) {
+            return false;
+        }
+        return response.getData().getDatasource().stream()
+                .anyMatch(group -> group != null
+                        && group.getAccount() != null
+                        && !group.getAccount().isEmpty()
+                        && group.getJdbcUrl() != null
+                        && !group.getJdbcUrl().isBlank());
+    }
+
+    private void countDispatcherLookup(boolean found) {
+        meterRegistry.counter("itone_changer_dispatcher_lookup_total", "found", Boolean.toString(found)).increment();
     }
 
     private Map<String, String> getJdbcUrlForAccounts(DispatcherResponseDTO response) {
