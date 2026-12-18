@@ -21,6 +21,7 @@ import ru.mealcard.factory.dto.SmartDtoFactory;
 import ru.mealcard.service.processor.MessageProcessor;
 import ru.mealcard.service.processing.ProcedureService;
 import ru.mealcard.utils.JsonUtil;
+import org.eclipse.microprofile.config.ConfigProvider;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -72,30 +73,40 @@ public class GruMessageProcessor implements MessageProcessor {
     }
 
     private List<SmartEventDTO> processEvents(GruIncomingDTO incoming) {
-
-        // Формируем запрос и отправляем в dispatcher
         DispatcherRequestDTO requestDTO = dispatcherDtoFactory.buildDispatcherRequestDTO(incoming);
-        DispatcherResponseDTO response;
+        List<String> accounts = requestDTO.getData().getAccounts();
 
-        try {
-            response = dispatcherClient.getDatasources(requestDTO);
-        } catch (Exception e) {
-            Log.errorf(e, "Failed to call dispatcher for request %s", incoming.getRequestId());
-            return getErrorEvents(incoming.getEvents(), "Dispatcher unavailable: " + e.getMessage());
+        Map<String, String> accountUrlMap;
+
+        boolean dispatcherEnabled = ConfigProvider.getConfig()
+                .getValue("app.dispatcher.enabled", Boolean.class);
+        String constantUrl = ConfigProvider.getConfig()
+                .getValue("app.datasource.url", String.class);
+
+        if (!dispatcherEnabled) {
+            Log.infof("Dispatcher disabled, using constant url for %d accounts", accounts.size());
+            accountUrlMap = new HashMap<>();
+            for (String account : accounts) {
+                accountUrlMap.put(account, constantUrl);
+            }
+        } else {
+            try {
+                DispatcherResponseDTO response = dispatcherClient.getDatasources(requestDTO);
+
+                if (!STATUS_SUCCESS.equals(response.getStatus())) {
+                    String errorMsg = response.getError() != null
+                            ? response.getError().getMessage()
+                            : "Unknown error";
+                    Log.infof("status unsuccessful %s", errorMsg);
+                    return getErrorEvents(incoming.getEvents(), "Dispatcher rejected: " + errorMsg);
+                }
+
+                accountUrlMap = getJdbcUrlForAccounts(response);
+            } catch (Exception e) {
+                Log.errorf(e, "Failed to call dispatcher for request %s", incoming.getRequestId());
+                return getErrorEvents(incoming.getEvents(), "Dispatcher unavailable: " + e.getMessage());
+            }
         }
-
-        // Проверяем ответ
-        if (!STATUS_SUCCESS.equals(response.getStatus())) {
-            String errorMsg = response.getError() != null ? response.getError().getMessage() : "Unknown error";
-            Log.infof("status unsuccessful %s", errorMsg);
-
-            return getErrorEvents(incoming.getEvents(), "Dispatcher rejected: " + errorMsg);
-        }
-
-        // события группируем
-        Map<String, String> accountUrlMap = getJdbcUrlForAccounts(response);
-
-        // вызываем процедуры
 
         List<SmartEventDTO> events = new ArrayList<>();
         for (GruEventDTO event : incoming.getEvents()) {
