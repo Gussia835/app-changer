@@ -1,5 +1,6 @@
 package ru.mealcard.service.processing;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import io.quarkus.logging.Log;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -12,6 +13,7 @@ import ru.mealcard.dto.internal.ProcedureResult;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 @ApplicationScoped
 public class ProcedureService {
@@ -19,8 +21,12 @@ public class ProcedureService {
     @Inject
     EntityManager entityManager;
 
+    @Inject
+    MeterRegistry meterRegistry;
+
     @Transactional
     public ProcedureResult call(ProcedureParamsDTO params) {
+        long startNanos = System.nanoTime();
         ProcedureResult result = new ProcedureResult();
         result.setChanges(new ArrayList<>());
 
@@ -65,6 +71,12 @@ public class ProcedureService {
             Log.errorf(e, "Критическая ошибка вызова процедуры для account %s", params.getSystemAccount());
             result.setCode(-1);
             result.setMessage("Database execution error: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()));
+        } finally {
+            if (meterRegistry != null) {
+                String outcome = result.getCode() == 0 ? "success" : "error";
+                meterRegistry.timer("itone_changer_procedure_duration_seconds", "db", "default", "result", outcome)
+                        .record(System.nanoTime() - startNanos, TimeUnit.NANOSECONDS);
+            }
         }
 
         return result;

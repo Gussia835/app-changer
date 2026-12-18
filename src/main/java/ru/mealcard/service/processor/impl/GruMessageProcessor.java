@@ -1,8 +1,10 @@
 package ru.mealcard.service.processor.impl;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import io.quarkus.logging.Log;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import org.eclipse.microprofile.config.ConfigProvider;
 import org.eclipse.microprofile.rest.client.inject.RestClient;
 import ru.mealcard.client.DispatcherClient;
 import ru.mealcard.dao.AppChangerDao;
@@ -21,7 +23,6 @@ import ru.mealcard.factory.dto.SmartDtoFactory;
 import ru.mealcard.service.processor.MessageProcessor;
 import ru.mealcard.service.processing.ProcedureService;
 import ru.mealcard.utils.JsonUtil;
-import org.eclipse.microprofile.config.ConfigProvider;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -56,6 +57,9 @@ public class GruMessageProcessor implements MessageProcessor {
     @Inject
     DispatcherDtoFactory dispatcherDtoFactory;
 
+    @Inject
+    MeterRegistry meterRegistry;
+
     @Override
     public String getSystemId() {
         return "GRU";
@@ -89,23 +93,26 @@ public class GruMessageProcessor implements MessageProcessor {
             for (String account : accounts) {
                 accountUrlMap.put(account, constantUrl);
             }
+            countDispatcherLookup(false);
         } else {
+            DispatcherResponseDTO response;
             try {
-                DispatcherResponseDTO response = dispatcherClient.getDatasources(requestDTO);
-
-                if (!STATUS_SUCCESS.equals(response.getStatus())) {
-                    String errorMsg = response.getError() != null
-                            ? response.getError().getMessage()
-                            : "Unknown error";
-                    Log.infof("status unsuccessful %s", errorMsg);
-                    return getErrorEvents(incoming.getEvents(), "Dispatcher rejected: " + errorMsg);
-                }
-
-                accountUrlMap = getJdbcUrlForAccounts(response);
+                response = dispatcherClient.getDatasources(requestDTO);
             } catch (Exception e) {
                 Log.errorf(e, "Failed to call dispatcher for request %s", incoming.getRequestId());
+                countDispatcherLookup(false);  // ← метрика: ошибка
                 return getErrorEvents(incoming.getEvents(), "Dispatcher unavailable: " + e.getMessage());
             }
+
+            countDispatcherLookup(hasRouting(response));
+
+            if (!STATUS_SUCCESS.equals(response.getStatus())) {
+                String errorMsg = response.getError() != null ? response.getError().getMessage() : "Unknown error";
+                Log.infof("status unsuccessful %s", errorMsg);
+                return getErrorEvents(incoming.getEvents(), "Dispatcher rejected: " + errorMsg);
+            }
+
+            accountUrlMap = getJdbcUrlForAccounts(response);
         }
 
         List<SmartEventDTO> events = new ArrayList<>();
@@ -129,7 +136,6 @@ public class GruMessageProcessor implements MessageProcessor {
                     ));
         }
 
-        // Вызываем процедуру
         try {
             ProcedureParamsDTO params = procedureDtoFactory.buildProcedureParams(event, jdbcUrl);
             ProcedureResult result = procedureService.call(params);
@@ -144,6 +150,22 @@ public class GruMessageProcessor implements MessageProcessor {
                             List.of()
                     ));
         }
+    }
+
+    private boolean hasRouting(DispatcherResponseDTO response) {
+        if (response == null || response.getData() == null || response.getData().getDatasource() == null) {
+            return false;
+        }
+        return response.getData().getDatasource().stream()
+                .anyMatch(group -> group != null
+                        && group.getAccount() != null
+                        && !group.getAccount().isEmpty()
+                        && group.getJdbcUrl() != null
+                        && !group.getJdbcUrl().isBlank());
+    }
+
+    private void countDispatcherLookup(boolean found) {
+        meterRegistry.counter("itone_changer_dispatcher_lookup_total", "found", Boolean.toString(found)).increment();
     }
 
     private Map<String, String> getJdbcUrlForAccounts(DispatcherResponseDTO response) {

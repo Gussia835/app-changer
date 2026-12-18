@@ -1,5 +1,6 @@
 package ru.mealcard.service.processing;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import io.quarkus.logging.Log;
 import io.quarkus.scheduler.Scheduled;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -27,6 +28,9 @@ public class ProcessingService {
     @Inject
     AppChangerDao dao;
 
+    @Inject
+    MeterRegistry meterRegistry;
+
     @ConfigProperty(name = "app.batch-size", defaultValue = "50")
     private int limit;
 
@@ -46,10 +50,12 @@ public class ProcessingService {
                 TransactionUpdateDTO updateDTO = currProcessor.process(trans.getReqData(), trans.id);
 
                 dao.updateAfterProcessing(updateDTO);
+                meterRegistry.counter("itone_changer_requests_total", "result", "success").increment();
 
             } catch (Exception e) {
                 Log.error("Failed to process transaction: " + trans.id, e);
                 dao.markTransAsError(trans, e);
+                meterRegistry.counter("itone_changer_requests_total", "result", "processing_error").increment();
             }
 
         }
