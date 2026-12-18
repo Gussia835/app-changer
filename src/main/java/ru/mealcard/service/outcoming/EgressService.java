@@ -37,10 +37,10 @@ public class EgressService {
     @Inject
     ManagedExecutor executor;
 
-    @ConfigProperty(name = "app.egress.batch-size", defaultValue = "50")
+    @ConfigProperty(name = "app-changer.egress.batch-size", defaultValue = "50")
     int batchSize;
 
-    @Scheduled(every = "${app.egress.interval:2s}")
+    @Scheduled(every = "${app-changer.egress.interval:2s}")
     public void sendResponses() {
         List<AppChangerTransEntity> done = transRepo.findDoneTransactions(batchSize);
 

@@ -19,7 +19,7 @@ public class StuckTransactionService {
     @Inject
     TransRepository transRepo;
 
-    @Scheduled(every = "${app.stuck-check.interval:5m}")
+    @Scheduled(every = "${app-changer.stuck-check.interval:5m}")
     @Transactional
     public void resetStuckTransactions() {
         List<AppChangerTransEntity> stuck = transRepo.findStuckTransactions(10);

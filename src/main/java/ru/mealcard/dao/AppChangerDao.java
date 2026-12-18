@@ -31,7 +31,7 @@ public class AppChangerDao {
     private final IoMsgsFactory ioMsgsFactory;
     private final IoMsgsDtoFactory ioMsgsDtoFactory;
 
-    @ConfigProperty(name = "app.node-id")
+    @ConfigProperty(name = "app-changer.node-id")
     String nodeId;
 
     /*

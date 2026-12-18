@@ -31,10 +31,10 @@ public class ProcessingService {
     @Inject
     MeterRegistry meterRegistry;
 
-    @ConfigProperty(name = "app.batch-size", defaultValue = "50")
+    @ConfigProperty(name = "app-changer.batch-size", defaultValue = "50")
     private int limit;
 
-    @Scheduled(every = "${app.process.interval:2s}")
+    @Scheduled(every = "${app-changer.process.interval:2s}")
     @Transactional
     public void processPending() {
 

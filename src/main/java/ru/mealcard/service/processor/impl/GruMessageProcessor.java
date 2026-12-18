@@ -85,7 +85,7 @@ public class GruMessageProcessor implements MessageProcessor {
         boolean dispatcherEnabled = ConfigProvider.getConfig()
                 .getValue("app.dispatcher.enabled", Boolean.class);
         String constantUrl = ConfigProvider.getConfig()
-                .getValue("app.datasource.url", String.class);
+                .getValue("app.datasource.postgres.url", String.class);
 
         if (!dispatcherEnabled) {
             Log.infof("Dispatcher disabled, using constant url for %d accounts", accounts.size());

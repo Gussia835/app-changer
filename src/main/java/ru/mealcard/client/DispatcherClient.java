@@ -23,9 +23,9 @@ public interface DispatcherClient {
 
     default String generateAuthHeader() {
         String login = ConfigProvider.getConfig()
-                .getValue("app.dispatcher.login", String.class);
+                .getValue("app-changer.dispatcher.login", String.class);
         String password = ConfigProvider.getConfig()
-                .getValue("app.dispatcher.password", String.class);
+                .getValue("app-changer.dispatcher.password", String.class);
 
         String credentials = login + ":" + password;
         return "Basic " + Base64.getEncoder().encodeToString(credentials.getBytes());

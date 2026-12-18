@@ -6,7 +6,7 @@ import lombok.Getter;
 
 import java.util.Map;
 
-@ConfigMapping(prefix = "app.kafka")
+@ConfigMapping(prefix = "app-changer.kafka")
 public interface KafkaConfig {
 
     @WithDefault("kafka:9092")
