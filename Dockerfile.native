@@ -10,6 +10,8 @@ RUN chown -R 1001:0 /project
 
 USER 1001
 
+ENV GRADLE_OPTS="-Dorg.gradle.internal.http.connectionTimeout=300000 -Dorg.gradle.internal.http.socketTimeout=300000"
+
 RUN ./gradlew build --no-daemon \
     -Dquarkus.native.enabled=true \
     -Dquarkus.package.jar.enabled=false \
